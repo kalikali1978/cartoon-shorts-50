@@ -13,3 +13,4 @@ model:dl_ph_models/watering_can_metal_01
 model:Lantern_01
 model:barrel_03
 model:painted_wooden_stool
+tex:park_dirt
