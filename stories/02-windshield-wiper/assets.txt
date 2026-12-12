@@ -1,0 +1,18 @@
+# Poly Haven CC0 assets film01 (02-windshield-wiper) actually uses.
+# Grepped from film01.py direct calls + sets.facade indirect (M_siding/M_plank).
+# hdri: S.sky(...) ; tex: tmat()/S.ground_mat layers ; model: S.asset(...)
+hdri:kloofendal_48d_partly_cloudy_puresky
+tex:rough_wood
+tex:white_plaster_rough_01
+tex:gravel_road
+tex:dirt_floor
+tex:weathered_plank_siding
+tex:weathered_planks
+tex:rusty_metal_04
+tex:lacquered_cherry_wood
+model:dl_ph_models/street_lamp_01
+model:dl_ph_models/dead_tree_trunk
+model:dl_ph_models/wooden_crate_01
+model:Lantern_01
+model:barrel_03
+model:painted_wooden_stool
