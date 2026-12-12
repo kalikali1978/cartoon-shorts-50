@@ -1,0 +1,15 @@
+hdri:kloofendal_48d_partly_cloudy_puresky
+tex:rough_wood
+tex:white_plaster_rough_01
+tex:gravel_road
+tex:dirt_floor
+tex:weathered_plank_siding
+tex:weathered_planks
+tex:rusty_metal_04
+tex:lacquered_cherry_wood
+tex:sparse_grass
+model:dl_ph_models/street_lamp_01
+model:dl_ph_models/watering_can_metal_01
+model:Lantern_01
+model:barrel_03
+model:painted_wooden_stool
