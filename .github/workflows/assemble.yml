@@ -1,0 +1,37 @@
+name: assemble
+on:
+  workflow_dispatch:
+    inputs:
+      run-id:
+        required: true
+      film:
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Download frame artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: frames-${{ inputs.film }}-chunk-*
+          path: artifacts
+          run-id: ${{ inputs.run-id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Collect frames and encode
+        run: |
+          mkdir -p frames
+          find artifacts -name 'frame_*.png' -exec cp {} frames/ \;
+          ls frames | wc -l
+          ffmpeg -y -framerate 24 -i frames/frame_%04d.png -c:v libx264 -pix_fmt yuv420p -crf 16 -preset medium -movflags +faststart proof_video.mp4
+          ffprobe -v error -show_entries format=duration,size -of default=nw=1 proof_video.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proof-video-${{ inputs.film }}
+          path: proof_video.mp4
+          retention-days: 3
