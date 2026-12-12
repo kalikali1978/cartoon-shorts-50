@@ -1650,6 +1650,11 @@ def pose_frame(f, shot_override=None):
     cam.location = loc; cam.data.lens = lens; cam.rotation_mode = "QUATERNION"
     cam.rotation_quaternion = (look - loc).to_track_quat("-Z", "Y")
     cam.data.dof.focus_distance = max(0.6, (look - loc).length)
+    # Flush camera matrix_world before toonrig pose(): rig to_plane() reads
+    # cam.matrix_world; on a chunk's first frame it is still identity at the
+    # origin, so ground-level roots (z=0) made t=0 -> ZeroDivisionError in
+    # toonrig.to_plane (failed chunks 78/386/463/617/1079/1156 starts).
+    bpy.context.view_layer.update()
     # light (time-lapse shot 25 relights in locked frame, clouds race)
     if si == 24:
         if lf < 15: set_light("cold", "dusk", smoother(lf / 15))
