@@ -1,0 +1,8 @@
+# Outside-Blender Python deps for kit painting / QC code on the runner.
+# (Blender ships its own Python + numpy for in-Blender code.)
+# faster-whisper (cartoon-daily/tools/words.py) is intentionally NOT here:
+# narration timing runs locally, not on render runners.
+Pillow>=10
+numpy>=1.26
+scipy>=1.11
+opencv-python-headless>=4.8
