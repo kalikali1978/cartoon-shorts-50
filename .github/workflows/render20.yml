@@ -1,0 +1,245 @@
+name: render20
+
+# 20-part parallel Blender render for one cartoon short.
+# Contract (see README.md): stories/<film>/render_film.py is run inside
+# Blender's Python as:
+#   blender -b -y --factory-startup -P stories/<film>/render_film.py -- \
+#       --frames A-B --out DIR --samples N --pct N
+# It must write frame_%04d.png files (or one chunk.mp4) into DIR and exit
+# non-zero on failure. Resolution is 1080x1920 @ 24fps; --pct scales it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      film:
+        description: "Story folder under stories/ (e.g. 02-windshield-wiper)"
+        required: true
+        type: string
+      frames-per-chunk:
+        description: "Frames rendered by each chunk job"
+        required: true
+        default: "78"
+        type: string
+      chunks:
+        description: "Parallel chunk jobs (20 = full film; 1 = smoke test)"
+        required: true
+        default: "20"
+        type: string
+      start-frame:
+        description: "First frame of chunk 0 (1-based)"
+        required: false
+        default: "1"
+        type: string
+      total-frames:
+        description: "Total frames in film; 0 = unknown (last chunk may overshoot, script must clamp/no-op past end)"
+        required: false
+        default: "0"
+        type: string
+      samples:
+        description: "Cycles samples per frame"
+        required: false
+        default: "32"
+        type: string
+      pct:
+        description: "Resolution percentage of 1080x1920 (100 = full res)"
+        required: false
+        default: "100"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render20-${{ inputs.film }}
+  cancel-in-progress: false
+
+env:
+  BLENDER_VERSION: "5.3.1"
+  BLENDER_DIR: /home/runner/blender-5.3.1-linux-x64
+  RENDER_W: "1080"
+  RENDER_H: "1920"
+  RENDER_FPS: "24"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          FILM: ${{ inputs.film }}
+          FPC: ${{ inputs.frames-per-chunk }}
+          CHUNKS: ${{ inputs.chunks }}
+          START: ${{ inputs.start-frame }}
+          TOTAL: ${{ inputs.total-frames }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          film = os.environ["FILM"].strip()
+          if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", film):
+              sys.exit(f"invalid film name: {film!r}")
+          fpc, chunks = int(os.environ["FPC"]), int(os.environ["CHUNKS"])
+          start, total = int(os.environ["START"]), int(os.environ["TOTAL"])
+          assert 1 <= chunks <= 20, "chunks must be 1..20"
+          assert fpc >= 1 and start >= 1 and total >= 0
+          include = []
+          for i in range(chunks):
+              a = start + i * fpc
+              b = a + fpc - 1
+              if total:
+                  if a > total:
+                      continue
+                  b = min(b, total)
+              include.append({"chunk": i, "start": a, "end": b})
+          assert include, "no frames to render (start-frame past total-frames?)"
+          print("plan:", film, include)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("matrix=" + json.dumps({"include": include}) + "\n")
+          PY
+
+  render:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      FILM: ${{ inputs.film }}
+      SAMPLES: ${{ inputs.samples }}
+      PCT: ${{ inputs.pct }}
+      CHUNK: ${{ matrix.chunk }}
+      FRAME_A: ${{ matrix.start }}
+      FRAME_B: ${{ matrix.end }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate story script exists
+        run: |
+          test -f "stories/$FILM/render_film.py" || {
+            echo "::error::stories/$FILM/render_film.py not in repo - upload the film folder first"
+            ls -R stories || true
+            exit 1
+          }
+
+      - name: Unpack kit code
+        run: |
+          if [ ! -d kit/rick-match ]; then
+            unzip -q kit-code.zip
+          fi
+          # Some kit lineage files carry the local kit-root path baked in;
+          # point it at the unpacked kit so they resolve on the runner.
+          sudo mkdir -p /home/hatch/workspace/rick-shorts-50/redo
+          sudo ln -sfn "$GITHUB_WORKSPACE/kit" \
+            /home/hatch/workspace/rick-shorts-50/redo/work
+          ls kit kit/rick-match kit/scripts
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install Python deps
+        run: pip install -r requirements.txt
+
+      - name: Install system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            ffmpeg libgl1 libegl1 libx11-6 libxi6 libxxf86vm1 libxfixes3 \
+            libxrender1 libsm6 fonts-dejavu-core fonts-liberation
+
+      - name: Cache Blender
+        id: blender-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.BLENDER_DIR }}
+          key: blender-${{ env.BLENDER_VERSION }}-linux-x64-v1
+
+      - name: Download Blender
+        if: steps.blender-cache.outputs.cache-hit != 'true'
+        run: |
+          url="https://download.blender.org/release/Blender5.3/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          echo "downloading $url (~388 MB)"
+          curl -fL --retry 3 -o /tmp/blender.tar.xz "$url"
+          tar -xJf /tmp/blender.tar.xz -C "$HOME"
+          rm /tmp/blender.tar.xz
+
+      - name: Blender version check
+        run: |
+          "$BLENDER_DIR/blender" --version | head -1
+          "$BLENDER_DIR/blender" --version | grep -q "Blender ${BLENDER_VERSION}" \
+            || { echo "::error::unexpected Blender version"; exit 1; }
+
+      - name: Cache Poly Haven assets
+        uses: actions/cache@v4
+        with:
+          path: kit/rick-match/assets
+          key: polyhaven-${{ inputs.film }}-${{ hashFiles(format('stories/{0}/assets.txt', inputs.film)) }}-v1
+          restore-keys: |
+            polyhaven-${{ inputs.film }}-
+            polyhaven-
+
+      - name: Fetch Poly Haven assets (CC0, cache misses only)
+        run: |
+          mkdir -p kit/rick-match/assets
+          if [ -f "stories/$FILM/assets.txt" ]; then
+            # One "kind:id" per line (tex|model|hdri), # = comment.
+            # shellcheck disable=SC2046
+            python3 kit/scripts/polyhaven.py get \
+              $(grep -vE '^\s*(#|$)' "stories/$FILM/assets.txt") \
+              --assets "$GITHUB_WORKSPACE/kit/rick-match/assets"
+          else
+            echo "no stories/$FILM/assets.txt - fetching default Salted Cows kit set"
+            python3 kit/scripts/polyhaven.py kit --yes \
+              --assets "$GITHUB_WORKSPACE/kit/rick-match/assets"
+          fi
+          du -sh kit/rick-match/assets
+
+      - name: Render chunk
+        env:
+          KIT_ROOT: ${{ github.workspace }}/kit
+          ASSETS_DIR: ${{ github.workspace }}/kit/rick-match/assets
+          BLENDER_BIN: ${{ env.BLENDER_DIR }}/blender
+        run: |
+          out="out/chunk-$(printf '%02d' "$CHUNK")"
+          mkdir -p "$out"
+          echo "film=$FILM chunk=$CHUNK frames=$FRAME_A-$FRAME_B samples=$SAMPLES pct=$PCT res=${RENDER_W}x${RENDER_H}"
+          t0=$(date +%s)
+          "$BLENDER_BIN" -b -y --factory-startup \
+            -P "stories/$FILM/render_film.py" -- \
+            --frames "$FRAME_A-$FRAME_B" --out "$out" \
+            --samples "$SAMPLES" --pct "$PCT" 2>&1 | tee "$out/render.log"
+          rc=${PIPESTATUS[0]}
+          t1=$(date +%s)
+          frames=$((FRAME_B - FRAME_A + 1))
+          echo "RENDER_SECONDS $((t1 - t0)) frames=$frames" | tee -a "$out/render.log"
+          python3 -c "print(f'SECONDS_PER_FRAME {($t1-$t0)/$frames:.2f}')" | tee -a "$out/render.log"
+          exit $rc
+
+      - name: Verify chunk output
+        run: |
+          out="out/chunk-$(printf '%02d' "$CHUNK")"
+          expected=$((FRAME_B - FRAME_A + 1))
+          pngs=$(find "$out" -name '*.png' | wc -l)
+          mp4s=$(find "$out" -name '*.mp4' | wc -l)
+          echo "expected=$expected png=$pngs mp4=$mp4s"
+          ls -lh "$out" | head -20
+          if [ "$mp4s" -ge 1 ]; then
+            ffprobe -v error -select_streams v:0 -count_frames \
+              -show_entries stream=nb_read_frames,width,height \
+              -of default=noprint_wrappers=1 "$out"/*.mp4
+          elif [ "$pngs" -ne "$expected" ]; then
+            echo "::error::chunk $CHUNK produced $pngs PNGs, expected $expected"
+            exit 1
+          fi
+
+      - name: Upload chunk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ inputs.film }}-chunk-${{ matrix.chunk }}
+          path: out/chunk-*/
+          retention-days: 3
+          if-no-files-found: error
